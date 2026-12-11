@@ -93,6 +93,15 @@ if (CMD === 'unpack') {
   writeFileSync(join(ENC, 'docs.bin'), await seal(Buffer.from(JSON.stringify({ refreshed_at: ranAt.toISOString(), docs }))));
   writeFileSync(join(ENC, 'last_run.json'), JSON.stringify({ pacific_date: pacificDate(ranAt), at: ranAt.toISOString() }));
   console.log(`packed: ${changed} of ${total} state files changed · ${Object.keys(docs).length} page documents bundled`);
+} else if (CMD === 'seal-token') {
+  // The page's Update button: a fine-grained GitHub token (Actions: read & write, this repo only), sealed with the
+  // ledger password into enc/dispatch.bin. Run locally once per new token; the Action never touches it.
+  const f = join(homedir(), '.config', 'moby', 'budget-ledger-dispatch-token');
+  if (!existsSync(f)) { console.error(`No token file at ${f}`); process.exit(1); }
+  const token = readFileSync(f, 'utf8').trim();
+  if (!/^github_pat_/.test(token)) { console.error('That file does not hold a fine-grained token (should start github_pat_)'); process.exit(1); }
+  writeFileSync(join(ENC, 'dispatch.bin'), await seal(Buffer.from(JSON.stringify({ token, sealed_at: new Date().toISOString() }))));
+  console.log('sealed the Update-button token into enc/dispatch.bin');
 } else {
-  console.error('Usage: vault.mjs unpack | pack | due'); process.exit(1);
+  console.error('Usage: vault.mjs unpack | pack | due | seal-token'); process.exit(1);
 }

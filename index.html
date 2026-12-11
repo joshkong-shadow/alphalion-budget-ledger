@@ -93,6 +93,7 @@ tr.subhead td { font: 500 10.5px var(--mono); letter-spacing: 1.1px; text-transf
   <div class="head">
     <h1 id="title">Daily budget ledger</h1>
     <span class="sub" id="sub">Alpha Lion. Budget utilization = spend ÷ budget, by funnel.</span>
+    <span class="updwrap"><span class="updmsg" id="updMsg" aria-live="polite"></span><button type="button" class="upd" id="updBtn" hidden>Update</button></span>
   </div>
 
   <div class="stale" id="stale" hidden></div>
@@ -148,6 +149,11 @@ tr.subhead td { font: 500 10.5px var(--mono); letter-spacing: 1.1px; text-transf
 .lockcard input { background: var(--bg); border: 1px solid var(--raised); border-radius: 6px; color: var(--fg); padding: 10px 12px; font-size: 15px; }
 .lockcard button { background: var(--fg); color: var(--bg); border: 0; border-radius: 6px; padding: 10px; font-weight: 600; cursor: pointer; }
 .lockcard .lockerr { color: var(--under); }
+.updwrap { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+.upd { background: var(--panel); color: var(--fg); border: 1px solid var(--raised); border-radius: 6px; padding: 7px 16px; font: 600 13px var(--sans); cursor: pointer; }
+.upd:hover:not(:disabled) { border-color: var(--soft); }
+.upd:disabled { opacity: .55; cursor: default; }
+.updmsg { color: var(--dim); font-size: 12px; }
 </style>
 <script>
 /* Encrypted-data loader. The page code below was written for a claude.ai artifact database; this shim
@@ -158,14 +164,49 @@ tr.subhead td { font: 500 10.5px var(--mono); letter-spacing: 1.1px; text-transf
   let resolveDb; const dbReady = new Promise(r => { resolveDb = r; });
   window.claude = { use: name => name === "db" ? dbReady : Promise.resolve(null) };
   async function deriveKey(pass) {
-    const meta = await (await fetch("enc/salt.json", { cache: "no-store" })).json();
+    const meta = await (await fetch("enc/salt.json?t=" + Date.now(), { cache: "no-store" })).json();
     const salt = Uint8Array.from(atob(meta.salt), c => c.charCodeAt(0));
     const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: meta.iter || 300000, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   }
+  let KEY = null;
+  async function openBlob(path) {
+    const buf = await (await fetch(path + "?t=" + Date.now(), { cache: "no-store" })).arrayBuffer();
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(buf, 0, 12) }, KEY, new Uint8Array(buf, 12));
+    return JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  }
+  /* Update button: asks GitHub to run the refresh-ledger workflow now. The GitHub token (Actions: write on
+     this one repo only) is stored encrypted in enc/dispatch.bin, so only someone with the password can use it. */
+  async function setupUpdate() {
+    const btn = document.getElementById("updBtn"), msg = document.getElementById("updMsg");
+    let token; try { token = (await openBlob("enc/dispatch.bin")).token; } catch { return; }
+    if (!token) return;
+    btn.hidden = false;
+    const lastRun = async () => { try { return (await (await fetch("enc/last_run.json?t=" + Date.now(), { cache: "no-store" })).json()).at; } catch { return null; } };
+    btn.addEventListener("click", async () => {
+      btn.disabled = true; msg.textContent = "Starting update…";
+      const before = await lastRun();
+      try {
+        const r = await fetch("https://api.github.com/repos/joshkong-shadow/alphalion-budget-ledger/actions/workflows/refresh.yml/dispatches", {
+          method: "POST", headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+          body: JSON.stringify({ ref: "main" }) });
+        if (r.status !== 204) throw new Error(r.status === 401 ? "the update key has expired" : "GitHub said " + r.status);
+      } catch (e) { msg.textContent = "Could not start the update (" + (e.message || "network error") + ")."; btn.disabled = false; return; }
+      const started = Date.now();
+      const tick = async () => {
+        const mins = Math.floor((Date.now() - started) / 60000);
+        msg.textContent = "Updating… pulling fresh numbers from Moby (usually 2–3 min" + (mins ? ", " + mins + " min so far" : "") + ")";
+        const now = await lastRun();
+        if (now && now !== before) { msg.textContent = "Updated. Reloading…"; setTimeout(() => location.reload(), 800); return; }
+        if (Date.now() - started > 10 * 60000) { msg.textContent = "Still running on GitHub. Reload the page in a few minutes."; btn.disabled = false; return; }
+        setTimeout(tick, 15000);
+      };
+      tick();
+    });
+  }
   async function load(pass) {
-    const key = await deriveKey(pass);
-    const buf = await (await fetch("enc/docs.bin", { cache: "no-store" })).arrayBuffer();
+    const key = await deriveKey(pass); KEY = key;
+    const buf = await (await fetch("enc/docs.bin?t=" + Date.now(), { cache: "no-store" })).arrayBuffer();
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(buf, 0, 12) }, key, new Uint8Array(buf, 12));
     const text = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
     return JSON.parse(text).docs;
@@ -191,7 +232,7 @@ tr.subhead td { font: 500 10.5px var(--mono); letter-spacing: 1.1px; text-transf
   async function tryPass(pass, remember) {
     const docs = await load(pass);
     if (remember) { try { localStorage.setItem(STORE, pass); } catch {} }
-    lock.hidden = true; resolveDb(makeDb(docs));
+    lock.hidden = true; resolveDb(makeDb(docs)); setupUpdate();
   }
   form.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true;
