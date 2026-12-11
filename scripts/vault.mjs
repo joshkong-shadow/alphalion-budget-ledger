@@ -23,9 +23,20 @@ const TZ = JSON.parse(readFileSync(join(ROOT, 'ledger.config.json'), 'utf8')).ti
 const pacificDate = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
 if (CMD === 'due') {
+  // Two reasons to run. (1) We are inside a window where a pull records how a day ENDED (9pm–midnight Pacific
+  // for today, midnight–7am for yesterday; same rule as build_ledger.mjs) and that day has no snapshot yet.
+  // (2) The numbers are more than 20 hours old. GitHub fires scheduled runs hours late and at random, so the
+  // workflow is scheduled every 30 minutes and this check decides; a skipped check costs ~15 seconds.
+  const now = new Date();
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: '2-digit', hour12: false }).format(now)) % 24;
+  const today = pacificDate(now), yesterday = pacificDate(new Date(now.getTime() - 24 * 3600e3));
+  const target = hour >= 21 ? today : hour < 7 ? yesterday : null;
+  const snapDue = target && !existsSync(join(STATE, 'snapshots', `${target}.json.bin`));
   const f = join(ENC, 'last_run.json');
-  const last = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).pacific_date : null;
-  console.log(last === pacificDate() ? 'no' : 'yes');
+  const lastAt = existsSync(f) ? Date.parse(JSON.parse(readFileSync(f, 'utf8')).at) : 0;
+  const stale = now.getTime() - lastAt > 20 * 3600e3;
+  console.log(snapDue || stale ? 'yes' : 'no');
+  console.error(`due: pacific ${today} ${hour}:00 · snapshot target ${target || 'none'}${snapDue ? ' (missing)' : ''} · last refresh ${((now - lastAt) / 3600e3).toFixed(1)} h ago`);
   process.exit(0);
 }
 

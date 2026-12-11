@@ -1,14 +1,11 @@
 name: refresh-ledger
 # Runs on GitHub's servers: no laptop, no Claude session, no approval clicks.
-# GitHub's scheduler often fires hours late, so there are several attempts each morning;
-# the first one that fires does the refresh and the rest see it is done and stop.
-# 10:17–14:47 UTC = 2:17–6:47am Pacific in winter (3:17–7:47 in summer) = before 8am Central, and
-# before the team's morning budget changes, so the pull records exactly how yesterday ended.
-# The afternoon slots are a catch-up in case every morning attempt was skipped.
+# GitHub's scheduler fires runs hours late and at random, so the workflow is scheduled every 30 minutes
+# and `vault.mjs due` decides whether to work: when a pull would record how a day ended (9pm–7am Pacific)
+# and that day has no snapshot yet, or when the numbers are over 20 hours old. Other checks stop in ~15 s.
 on:
   schedule:
-    - cron: '17,47 10-14 * * *'
-    - cron: '17 17,20,23 * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch: {}
 
 permissions:
